@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <title>punctuation garden — static sine + generative plants</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
+    <!-- keep your local helper -->
+    <script src="./p5.pattern.js"></script>
+    <script src="./p5.riso.js"></script>
+
+    <style>
+        html,
+        body {
+            margin: 0;
+            background: #323232;
+            overflow: hidden;
+
+        }
+
+        canvas {
+            display: block;
+            outline: none;
+
+        }
+
+        /* horizontal scrollbar */
+        #h-scrollbar {
+            position: fixed;
+            left: 0;
+            bottom: 0;
+            width: 100%;
+            height: 20px;
+            background: #5678FE;
+            border-top: 2px solid #fff;
+            border-bottom: 2px solid #fff;
+            z-index: 10;
+            user-select: none;
+        }
+
+        #h-thumb {
+            position: absolute;
+            top: 0;
+            left: 0;
+            height: 100%;
+            background: #D0DF48;
+            border-radius: 12px;
+            cursor: pointer;
+        }
+    </style>
+</head>
+
+<body>
+    <div id="sketch-holder"></div>
+    <div id="h-scrollbar">
+        <div id="h-thumb"></div>
+    </div>
+
+</body>
+
+<script>
+    let ditherType = 'bayer';
+    const INKS = ['FLUORESCENTPINK', 'FLUORESCENTYELLOW', 'FLUORESCENTORANGE', 'BLUE'];
+    const BG = 'BLACK';
+
+    // halftone controls for bg (tuned to be obvious)
+    const BG_GRAY = 200;    // 0 = max ink, 255 = no ink
+    const DOT_SIZE = 5;   // bigger = more visible
+    const ANGLE = 0;
+    const CONTRAST = 160;  // punchier bg
+
+    let inks = [];
+    let bgLayer;
+    let temp, tempBG;
+
+    function setup() {
+
+        // sanity: is p5.riso loaded?
+        if (typeof Riso === 'undefined' || typeof halftoneImage === 'undefined') {
+            console.error('p5.riso not loaded. Make sure p5.riso.js is included AFTER p5.js.');
+        }
+
+        createCanvas(windowWidth, windowHeight).parent('sketch-holder');
+        pixelDensity(1);
+
+        // riso layers
+        bgLayer = new Riso(BG);
+        inks = INKS.map(c => new Riso(c));
+
+        // offscreen buffers
+        temp = createGraphics(windowWidth, windowHeight);
+        temp.pixelDensity(1);
+        tempBG = createGraphics(windowWidth, windowHeight);
+        tempBG.pixelDensity(1);
+
+        // ----- HALFTONED MIST BACKGROUND -----
+        // use an OPAQUE white base, not clear()
+        tempBG.background(255);
+        tempBG.noStroke();
+        tempBG.fill(BG_GRAY);
+        tempBG.rect(0, 0, width, height);
+
+        // try 'circle' first (more legible than 'line'), then stamp into bg layer
+        const bgHalftone = halftoneImage(tempBG, 'line', DOT_SIZE, ANGLE, CONTRAST);
+        bgLayer.image(bgHalftone, 0, 0);
+
+        // ----- EXAMPLE FOREGROUND SHAPES -----
+        for (let i = 0; i < inks.length; i++) {
+            const x = random(width / 4, 3 * width / 4);
+            const y = random(height / 4, 3 * height / 4);
+            const d = 400;
+            const gray = random(0, 30);
+            stampDitheredCircle(inks[i], x, y, d, gray);
+        }
+
+        for (i = 0; i < inks.length; i++) {
+            bgLayer.cutout(inks[i]);
+        }
+        // bgLayer.cutout()
+        drawRiso(); // preview
+    }
+
+    // draw into temp -> halftone -> stamp into a specific ink layer
+    function stampDitheredCircle(ink, x, y, d, gray) {
+        temp.background(255);     // opaque base
+        temp.noStroke();
+        temp.fill(gray);
+        temp.ellipse(x, y, d, d);
+
+        const halftoned = halftoneImage(temp, 'circle', 5, 105, 130);
+        ink.image(halftoned, 0, 0);
+    }
+
+    function draw() { }
+
+    // function mouseClicked() {
+    //     exportRiso();
+    // }
+
+    // optional: resize handling so bg regenerates properly
+    function windowResized() {
+        resizeCanvas(windowWidth, windowHeight);
+        clearRiso();
+        setup(); // quick re-init to rebuild layers at new size
+    }
+</script>
+
+
+
+</html>

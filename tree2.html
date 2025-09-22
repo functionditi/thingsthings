@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <title>pine tree – p5.js</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
+    <style>
+        html,
+        body {
+            margin: 0;
+            height: 100%;
+            background: #dbe9f4;
+        }
+
+        canvas {
+            display: block;
+            margin: auto;
+        }
+    </style>
+</head>
+
+<body>
+    <script>
+        // --------------------
+        // tweakables
+        // --------------------
+        let SEED = 20250914;               // random seed
+        let TREE_HEIGHT = 500;             // px height of the whole tree
+        let TRUNK_RATIO = 0.25;            // ratio of tree height that is trunk (0–1)
+        let LEAF_DENSITY = 3.0;            // multiplier for how many leaves to draw
+        const letterColors = ["#BE5D30", "#5678FE", "#FE6C45"]; // foliage colors
+
+
+
+        function setup() {
+            createCanvas(windowWidth, windowHeight);
+            noLoop();
+            drawScene();
+        }
+
+        function windowResized() {
+            resizeCanvas(windowWidth, windowHeight);
+            drawScene();
+        }
+
+        function drawScene() {
+            randomSeed(SEED);
+            noiseSeed(SEED);
+            background('#dbe9f4');
+            drawPineTree(width / 2, height * 0.95, TREE_HEIGHT);
+        }
+
+        function drawPineTree(baseX, baseY, totalHeight) {
+            const trunkH = totalHeight * TRUNK_RATIO;
+            const trunkW = totalHeight * 0.02;
+
+            // trunk
+            noStroke();
+            fill(90, 60, 40);
+            //rect(baseX - trunkW / 2, baseY - trunkH, trunkW, trunkH);
+
+            // bark texture
+            stroke(60, 40, 28, 220);
+            strokeWeight(3);
+            for (let y = baseY - trunkH; y < baseY; y += 6) {
+                const x1 = baseX - trunkW / 2;
+                const x2 = baseX + trunkW / 2;
+                line(x1 + random(2), y + random(-1, 1), x2 - random(2), y + random(-1, 1));
+            }
+
+            // foliage layers
+            const foliageH = totalHeight - trunkH;
+            const layers = 12;
+
+            for (let i = 0; i < layers; i++) {
+                const t = i / layers;
+                const layerY = baseY - trunkH - t * foliageH;
+                const layerW = map(i, 0, layers - 1, totalHeight * 0.46, totalHeight * 0.12);
+
+                // triangle vertices
+                const A = createVector(baseX, layerY - totalHeight * 0.03);
+                const B = createVector(baseX - layerW / 2, layerY + totalHeight * 0.04);
+                const C = createVector(baseX + layerW / 2, layerY + totalHeight * 0.04);
+
+                // subtle silhouette
+                noStroke();
+                let sil = color('#225e3a'); sil.setAlpha(60);
+                fill(sil);
+                // beginShape();
+                // vertex(A.x, A.y); vertex(B.x, B.y); vertex(C.x, C.y);
+                // endShape(CLOSE);
+
+                // needles
+                const baseCount = int(map(i, 0, layers - 1, 30, 18));
+                const nEllipses = max(8, int(baseCount * LEAF_DENSITY));
+                for (let n = 0; n < nEllipses; n++) {
+                    const p = randomPointInTriangle(A, B, C);
+                    let c = color(random(letterColors));
+                    c.setAlpha(210);
+                    fill(c);
+
+                    const depth = constrain(map(p.y, A.y, (B.y + C.y) * 0.5, 0.85, 1.25), 0.7, 1.3);
+                    const e = totalHeight * 0.008 * depth * random(0.9, 1.4);
+                    ellipse(p.x, p.y, e * 2, e * 2);
+                }
+            }
+        }
+
+        // uniformly sample a point inside triangle ABC
+        function randomPointInTriangle(A, B, C) {
+            let r1 = random(), r2 = random();
+            if (r1 + r2 > 1) { r1 = 1 - r1; r2 = 1 - r2; }
+            const x = A.x + r1 * (B.x - A.x) + r2 * (C.x - A.x);
+            const y = A.y + r1 * (B.y - A.y) + r2 * (C.y - A.y);
+            return createVector(x, y);
+        }
+    </script>
+</body>
+
+</html>

@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <title>realistic tree – p5.js</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
+    <style>
+        html,
+        body {
+            margin: 0;
+            height: 100%;
+            background: #f2efe8
+        }
+
+        canvas {
+            display: block
+        }
+    </style>
+</head>
+
+<body>
+    <script>
+        let SEED = 20250914;
+        let BRANCHES = 2.2;        // avg children per node
+        let ANGLE_MIN = 12;        // degrees
+        let ANGLE_MAX = 34;        // degrees
+        let LEN_DECAY = 0.72;      // 0.65..0.78
+        let THICK_DECAY = 0.68;    // 0.6..0.75
+        let MIN_LEN = 12;          // stop when shorter than this
+        let LEAF_DENSITY = 0;      // unused now, but kept for compatibility
+        let WIND = 0.02;           // 0..0.06
+        let LEAF_TINT = 0;         // -20..+20 (seasonal shift)
+        let BARK_DARKEN = 18;      // bark texture depth
+
+        function setup() {
+            randomSeed(SEED);
+            noiseSeed(SEED);
+            createCanvas(windowWidth, windowHeight);
+            noLoop();
+            drawScene();
+        }
+
+
+        function drawScene() {
+            push();
+            const baseX = width * 0.52 + random(-40, 40);
+            const baseY = height * 0.92;
+            const trunkLen = min(width, height) * random(0.34, 0.44);
+            const trunkThick = min(width, height) * 0.04;
+            // drawTree(baseX + 12, baseY, trunkLen * 1.02, trunkThick * 0.95, -90 + random(-2, 2), 0, true); // shadow disabled
+            drawTree(baseX, baseY, trunkLen, trunkThick, -90 + random(-2, 2), 0, false);
+            pop();
+        }
+
+        function drawTree(x, y, len, thick, angleDeg, depth, isShadow) {
+            if (len < MIN_LEN) {
+                if (!isShadow) leafCluster(x, y, len, depth);
+                return;
+            }
+
+            const ang = radians(angleDeg + poseJitter(x, y, depth));
+            const sway = map(noise(x * 0.003, y * 0.003), 0, 1, -PI / 10, PI / 10);
+            const k = constrain(len * 0.35, 12, 60);
+            const x1 = x, y1 = y;
+            const x2 = x + cos(ang + sway * 0.35) * k;
+            const y2 = y + sin(ang + sway * 0.35) * k;
+            const x3 = x + cos(ang - sway * 0.25) * k * 1.4;
+            const y3 = y + sin(ang - sway * 0.25) * k * 1.4;
+            const x4 = x + cos(ang) * len;
+            const y4 = y + sin(ang) * len;
+
+            const barkBase = color(102, 78, 62);
+            let c = isShadow ? color(0, 0, 0, 35) : barkBase;
+            stroke(c);
+            strokeWeight(thick);
+            noFill();
+            // bezier(x1, y1, x2, y2, x3, y3, x4, y4); // optional main stroke
+
+            if (!isShadow) {
+                barkTextureAlongBezier(x1, y1, x2, y2, x3, y3, x4, y4, thick);
+            }
+
+            const children = childrenCount(depth);
+            for (let i = 0; i < children; i++) {
+                const childLen = len * LEN_DECAY * random(0.92, 1.08);
+                const childThick = max(1, thick * THICK_DECAY * random(0.92, 1.06));
+                const aSpread = random(ANGLE_MIN, ANGLE_MAX) * (i % 2 === 0 ? 1 : -1);
+                const aBiasUp = map(depth, 0, 12, 0, 14);
+                const childAng = angleDeg + aSpread + random(-6, 6) - aBiasUp;
+
+                const t = random(0.45, 0.85);
+                const p = bezierPoint2D(x1, y1, x2, y2, x3, y3, x4, y4, t);
+                drawTree(p.x, p.y, childLen, childThick, childAng, depth + 1, isShadow);
+            }
+
+            if (len < MIN_LEN * 2 && !isShadow) {
+                leafCluster(x4, y4, len, depth);
+            }
+        }
+
+        function childrenCount(depth) {
+            let base = BRANCHES + (depth < 2 ? 0.6 : 0) - (depth > 6 ? 0.5 : 0);
+            base = constrain(base, 1.2, 2.6);
+            const r = random();
+            if (r < base - 1) return 2;
+            return 1;
+        }
+
+        function poseJitter(x, y, depth) {
+            return sin(noise(x * 0.002, y * 0.002, depth * 0.15) * TAU) * degrees(WIND * 6);
+        }
+
+        function barkTextureAlongBezier(x1, y1, x2, y2, x3, y3, x4, y4, thick) {
+            const steps = int(map(thick, 1, 40, 4, 28));
+            stroke(60, 48, 40, 255);
+            for (let i = 0; i <= steps; i++) {
+                const t = i / steps;
+                const p = bezierPoint2D(x1, y1, x2, y2, x3, y3, x4, y4, t);
+                const d = bezierTangent2D(x1, y1, x2, y2, x3, y3, x4, y4, t);
+                const n = createVector(-d.y, d.x).normalize();
+                const L = map(thick, 1, 40, 2, 12) * random(0.5, 1.1);
+                stroke(60, 48, 40);
+                strokeWeight(3);
+                line(p.x - n.x * L * 0.2, p.y - n.y * L * 0.2, p.x + n.x * L, p.y + n.y * L);
+            }
+        }
+
+        /* ↓↓↓ reduced-leaf version ↓↓↓ */
+        function leafCluster(x, y, scaleLen, depth) {
+            // fewer clusters overall
+
+            if (random() < 0.3) return;           // 50% chance to skip a cluster entirely
+
+            // 2–5 leaves per cluster (used to be ~10+)
+            const n = int(random(2, 5));
+            for (let i = 0; i < n; i++) {
+                const a = random(TAU);
+                const r = sqrt(random()) * map(scaleLen, 8, 60, 6, 16);
+                const px = x + cos(a) * r * random(0.6, 1.2);
+                const py = y + sin(a) * r * random(0.6, 1.2);
+
+                push();
+                translate(px, py);
+                rotate(random(TAU));
+                const leafW = random(6, 12);
+
+                const letterColors = ["#BE5D30", "#5678FE", "#FE6C45"];
+                const leafCol = random(letterColors);
+                noStroke();
+                fill(leafCol);
+                ellipse(0, 0, leafW, leafW);  // small round leaf
+                pop();
+            }
+        }
+        /* ↑↑↑ reduced-leaf version ↑↑↑ */
+
+        function bezierPoint2D(x1, y1, x2, y2, x3, y3, x4, y4, t) {
+            return createVector(
+                bezierPoint(x1, x2, x3, x4, t),
+                bezierPoint(y1, y2, y3, y4, t)
+            );
+        }
+        function bezierTangent2D(x1, y1, x2, y2, x3, y3, x4, y4, t) {
+            return createVector(
+                bezierTangent(x1, x2, x3, x4, t),
+                bezierTangent(y1, y2, y3, y4, t)
+            );
+        }
+
+
+    </script>
+</body>
+
+</html>

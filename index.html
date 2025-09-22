@@ -1,0 +1,1449 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <title>punctuation garden — riso trees (spec cards + mist)</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- p5 core -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
+    <!-- p5.riso -->
+    <script src="./p5.riso.js"></script>
+    <style>
+        html,
+        body {
+            margin: 0;
+            background: #a2a9a2;
+            background: #373c37;
+            overflow: hidden;
+        }
+
+        canvas {
+            display: block;
+            outline: none;
+            margin: 0 auto;
+        }
+    </style>
+</head>
+
+<body>
+    <div id="sketch-holder"></div>
+
+    <script>
+        // ---------- poster size (2:3), scaled down ----------
+        const POSTER_W = 2400 / 3;  // 800
+        const POSTER_H = 3200 / 3;  // 1200
+
+        // --- theme toggle for bg + specs text ---
+        const PAGE_BG_DEFAULT = '#364135';
+        const PAGE_BG_ALT = '#a2a9a2';
+        let THEME_ALT = false; // false: default bg + Yellow specs text, true: alt bg + Blue specs text
+
+
+        // halftone background
+        const BG_GRAY = 180, DOT_SIZE = 5, ANGLE = 150, CONTRAST = 160;
+
+        // shared
+        let SEED = 20250914;
+        let MIN_LEN = 12;
+        let L = {};
+        let tempBG;
+        let baseFont;
+        // put near your other globals
+        let GRID_ROWS = 4; // default
+
+
+        function preload() {
+            try { baseFont = loadFont("fonts/ALTPicaro-Regular.otf"); } catch (e) { }
+        }
+
+        function setup() {
+            createCanvas(POSTER_W, POSTER_H).parent('sketch-holder');
+            pixelDensity(1);
+            randomSeed(SEED); noiseSeed(SEED);
+
+            buildScene();
+            noLoop();
+        }
+
+        // ------------------ per-tree stats + spec card ------------------
+        let __TREE_STAT = null;
+
+        function resetTreeStats(speciesLabel, totalH) {
+            __TREE_STAT = {
+                species: speciesLabel,
+                H: totalH,
+                canopyW: 0,
+                leaves: 0,     // generic leaf shapes/ellipses
+                blobs: 0,      // caps/cloud lumps
+                discs: 0,      // disc-tree pads
+                dashes: 0,     // dash marks (dash topiary + cactus)
+                rays: 0,       // starburst rays
+                blades: 0,     // blade leaves
+                leaflets: 0    // palm leaflets
+            };
+        }
+        function stat(kind, n = 1) {
+            if (!__TREE_STAT) return;
+            if (!(__TREE_STAT[kind] >= 0)) __TREE_STAT[kind] = 0;
+            __TREE_STAT[kind] += n;
+        }
+        function recordCanopyW(w) {
+            if (!__TREE_STAT) return;
+            __TREE_STAT.canopyW = max(__TREE_STAT.canopyW || 0, w || 0);
+        }
+        function summarizeStats() {
+            const s = __TREE_STAT || { H: 0, canopyW: 0 };
+            const leafish = (s.leaves | 0) + (s.blobs | 0) + (s.discs | 0) + (s.dashes | 0) + (s.rays | 0) + (s.blades | 0) + (s.leaflets | 0);
+            const W = int(s.canopyW || s.H * 0.6);
+            const weight = int(leafish * 0.35 + s.H * 0.12); // playful estimate
+            return { species: s.species || 'tree', leaves: leafish, height: int(s.H), width: W, weight };
+        }
+
+        function drawSpecsCardRISO(cellX, cellY, cellW, cellH, specs, tiltRad) {
+            // layout (relative to the rotated gradient)
+            const cx = cellX + cellW * 0.5;
+            const cy = cellY + cellH * 0.5;
+            const gapBelow = 6;       // gap from gradient bottom to the title box
+            const padX = 10, padY = 6;
+
+            // title (species only)
+            const title = (specs.species || 'TREE').toUpperCase();
+            const titleSize = min(16, cellH * 0.08);
+
+            // measure to make box width = text width
+            push();
+            if (baseFont) textFont(baseFont);
+            textSize(titleSize);
+            const tw = textWidth(title);
+            pop();
+
+            const boxW = max(38, tw + padX * 2);
+            const boxH = titleSize + padY * 2;
+
+            // local coords in the gradient's rotated space:
+            // left edge = -cellW/2, bottom edge = +cellH/2
+            const localX = -cellW * 0.5;             // left aligned to gradient
+            const localY = cellH * 0.5 + gapBelow;   // just below the gradient
+
+            // --- Yellow box (tilted to match) ---
+            L.yellow.push();
+            L.yellow.translate(cx, cy);
+            L.yellow.rotate(tiltRad);
+            L.yellow.rectMode(CORNER);
+            L.yellow.noStroke();
+            L.yellow.fill(255);
+            L.yellow.rect(localX, localY, boxW, boxH, 8);
+            L.yellow.pop();
+
+            // --- Blue title (inside the yellow box, left aligned) ---
+            L.blue.push();
+            if (baseFont) L.blue.textFont(baseFont);
+            L.blue.translate(cx, cy);
+            L.blue.rotate(tiltRad);
+            L.blue.fill(255);
+            L.blue.noStroke();
+            L.blue.textSize(titleSize);
+            L.blue.textAlign(LEFT, CENTER);
+            L.blue.text(title, localX + padX, localY + boxH * 0.5);
+            L.blue.pop();
+
+            // --- Specs line: labels = Yellow (default) or Blue (THEME_ALT); values = Fluoro Pink ---
+            const specsSize = 15, specsGap = 4;
+            const labelLayer = THEME_ALT ? L.blue : L.yellow;
+            const valueLayer = L.fluorescentpink;
+
+            // build segments to control colors precisely
+            const segs = [
+                { text: 'LEAVES ', layer: labelLayer },
+                { text: String(specs.leaves), layer: valueLayer },
+                { text: '   H ', layer: labelLayer },
+                { text: String(specs.height), layer: valueLayer },
+                { text: '  W ', layer: labelLayer },
+                { text: String(specs.width), layer: valueLayer },
+            ];
+
+            // pre-measure widths so segments align perfectly across layers
+            const segWidths = [];
+            push();
+            if (baseFont) textFont(baseFont);
+            textSize(specsSize);
+            for (const s of segs) segWidths.push(textWidth(s.text));
+            pop();
+
+            // draw segments one by one at accumulated x
+            let runX = localX;
+            const runY = localY + boxH + specsGap;
+
+            for (let i = 0; i < segs.length; i++) {
+                const s = segs[i];
+                const layer = s.layer;
+                layer.push();
+                if (baseFont) layer.textFont(baseFont);
+                layer.translate(cx, cy);
+                layer.rotate(tiltRad);
+                layer.fill(255);
+                layer.noStroke();
+                layer.textSize(specsSize);
+                layer.textAlign(LEFT, TOP);
+                layer.text(s.text, runX, runY);
+                layer.pop();
+
+                runX += segWidths[i];
+            }
+        }
+
+
+        function buildScene() {
+            clear(); clearRiso();
+
+            // --- Riso layers ---
+            L.black = new Riso('GRASS');           // background
+            L.mist = new Riso('mist');             // per-cell gradient haze (MIST ink)
+            L.blue = new Riso('SKYBLUE');          // bark / darks
+            L.yellow = new Riso('yellow');         // accents
+            L.fluorescentpink = new Riso('fluorescentpink'); // accents
+
+            // --- Halftone background on black layer ---
+            tempBG = createGraphics(width, height); tempBG.pixelDensity(1);
+            tempBG.background(255);
+            tempBG.noStroke(); tempBG.fill(BG_GRAY);
+            tempBG.rect(0, 0, width, height);
+            const bgHalftone = halftoneImage(tempBG, 'circle', DOT_SIZE, ANGLE, CONTRAST);
+            L.black.image(bgHalftone, 0, 0);
+
+            // --- grid layout ---
+            // const cols = 4, rows = 4;
+            const cols = GRID_ROWS, rows = GRID_ROWS;
+
+            const marginX = width * 0.06;
+            const marginY = height * 0.06;
+            const cellW = (width - marginX * 2) / cols;
+            const cellH = (height - marginY * 2) / rows;
+
+            // per-species weights (palms rare)
+            const SPECIES_WEIGHTS = {
+                deciduous: 2, pine: 1, willow: 1.2, disc: 1,
+                cap: 1, starburst: 1, cactus: 1, dash: 0.5,
+                palm: 0.5
+            };
+
+            const SPECIES_NAMES = {
+                deciduous: { display: 'Deciduous', latin: 'Quercinae spp.' },
+                pine: { display: 'Pine Conifer', latin: 'Pinus spp.' },
+                willow: { display: 'Weeping Willow', latin: 'Salix spp.' },
+                disc: { display: 'Tiered Disc Tree', latin: 'Arbor discus' },
+                cap: { display: 'Bell-Cap Canopy', latin: 'Arbor pileata' },
+                starburst: { display: 'Starburst Shrub', latin: 'Frutex radiatus' },
+                cactus: { display: 'Tropical Planter', latin: 'Cactaceae' },
+                dash: { display: 'Dash Topiary', latin: 'Topiaria punctata' },
+                palm: { display: 'Feather Palm', latin: 'Arecaceae (pinnate)' },
+                cloud_bonsai: { display: 'Cloud Bonsai', latin: 'Bonsai nubilus' },
+            };
+
+            function specsFor(species, Hpx, Wpx) {
+                const ranges = { /* your existing ranges */ };
+                const r = ranges[species] || [80, 220];
+                const leaves = int(random(r[0], r[1]));
+                const height = int(Hpx);
+                const width = int(Wpx);
+                const weight = int(max(1, (height * width) / 26 + random(-12, 12)));
+                const label = SPECIES_NAMES[species]?.latin || species;
+                return { species: label, leaves, weight, height, width };
+            }
+
+
+
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    const cx = marginX + c * cellW;
+                    const cy = marginY + r * cellH;
+
+                    // put a Mist gradient behind this cell's tree, and keep its tilt
+                    const tiltRad = addCellMistLinearRISO(cx, cy, cellW, cellH);
+
+                    const baseX = cx + cellW * 0.5 + random(-cellW * 0.05, cellW * 0.05);
+                    const baseY = cy + cellH * 0.90;
+
+                    const Lmin = min(cellW, cellH);
+                    const H = Lmin * random(0.58, 0.78);
+                    const trunkThick = max(2, Lmin * random(0.030, 0.055));
+
+                    const leafLs = [L.fluorescentpink, L.yellow];
+                    const barkL = L.blue;
+
+                    // --- species pick (even-ish; palms rare) ---
+                    const species = weightedPick([
+                        ['deciduous', SPECIES_WEIGHTS.deciduous],
+                        ['pine', SPECIES_WEIGHTS.pine],
+                        ['willow', SPECIES_WEIGHTS.willow],
+                        ['disc', SPECIES_WEIGHTS.disc],
+                        ['cap', SPECIES_WEIGHTS.cap],
+                        ['starburst', SPECIES_WEIGHTS.starburst],
+                        ['cactus', SPECIES_WEIGHTS.cactus],
+                        ['dash', SPECIES_WEIGHTS.dash],
+                        ['palm', SPECIES_WEIGHTS.palm],
+                    ]);
+
+                    // draw + estimate a canopy width for the specs card
+                    let estCanopyW = H * 0.6;
+
+                    switch (species) {
+                        case 'deciduous': {
+                            const angle0 = -90 + random(-10, 10);
+                            const branchCfg = {
+                                BRANCHES: random(1.8, 2.6),
+                                ANGLE_MIN: random(10, 18),
+                                ANGLE_MAX: random(30, 52),
+                                LEN_DECAY: random(0.66, 0.76),
+                                THICK_DECAY: random(0.64, 0.74),
+                                WIND: random(0.01, 0.04)
+                            };
+                            const leafShape = random(['circle', 'ellipse', 'triangle', 'square']);
+                            drawdeciduousTree_RISO(baseX, baseY, H, trunkThick, angle0, barkL, leafLs, branchCfg, leafShape);
+                            estCanopyW = H * random(0.55, 0.75);
+                            break;
+                        }
+
+                        case 'pine': {
+                            const canopy = weightedPick([
+                                ['cone', 0.50],
+                                ['long-rect', 0.22],
+                                ['long-oval', 0.28]
+                            ]);
+                            const Hp = H * random(1.2, 1.8);
+                            drawPineTree_RISO(baseX, baseY, Hp, barkL, leafLs, canopy);
+                            estCanopyW = Hp * (canopy === 'long-rect' ? random(0.30, 0.38)
+                                : canopy === 'long-oval' ? random(0.44, 0.56)
+                                    : random(0.18, 0.35));
+                            break;
+                        }
+
+                        case 'willow': {
+                            const willowVar = {
+                                LIFT: random(0.00, 0.06),
+                                TRUNK_RATIO: random(0.28, 0.42),
+                                TRUNK_W: random(0.055, 0.085),
+                                RX: random(0.58, 0.78),
+                                RY: random(0.58, 0.78),
+                                RING_TOP: int(random(42, 60)),
+                                RING_MID: int(random(32, 46)),
+                                RING_LOW: int(random(24, 38)),
+                                SIDE_JIT: random(0.04, 0.09),
+                                T_LEN: [random(0.38, 0.52), random(0.78, 0.95)],
+                                T_WOB: [random(0.015, 0.03), random(0.045, 0.075)],
+                                T_SKEW: [random(-0.25, -0.15), random(0.15, 0.25)],
+                                STEP: [int(random(9, 13)), int(random(14, 19))],
+                                LEAF_W: [0.008, 0.020],
+                                LEAF_L: [0.016, 0.038],
+                                TIP_FLOOR: random(0.02, 0.05),
+                                LEN_SCALE_LOW: random(0.78, 1.08),
+                                TRUNK_CURVE: {
+                                    SEG_LEN_F: [random(0.08, 0.12), random(0.14, 0.20)],
+                                    WIDTH_DECAY: random(0.82, 0.90),
+                                    CURVE: random(0.45, 0.70),
+                                    LEAN: random(0.12, 0.30),
+                                    NOISE: random(0.25, 0.45),
+                                    CTRL_SCALE: random(0.45, 0.65)
+                                }
+                            };
+                            const Hw = H * random(0.9, 1.2);
+                            drawWillowTree_RISO(baseX, baseY, Hw, trunkThick, -90 + random(-14, 14), barkL, leafLs, willowVar);
+                            estCanopyW = Hw * random(0.9, 1.3);
+                            break;
+                        }
+
+                        case 'disc': {
+                            const Hd = H * random(1.0, 1.25);
+                            drawDiscTree_RISO(baseX, baseY, Hd, L.blue, L.fluorescentpink);
+                            estCanopyW = Hd * random(0.6, 0.9);
+                            break;
+                        }
+
+                        case 'cap': {
+                            const Hc = H * random(1.1, 1.5);
+                            drawCapTree_RISO(baseX, baseY, Hc, L.blue, L.fluorescentpink);
+                            estCanopyW = Hc * random(0.7, 1.0);
+                            break;
+                        }
+
+                        case 'starburst': {
+                            const Hs = H * random(1.5, 1.8);
+                            drawStarburstShrub_RISO(baseX, baseY, Hs, L.blue, [L.yellow, L.fluorescentpink]);
+                            estCanopyW = Hs * random(0.5, 0.8);
+                            break;
+                        }
+
+                        case 'cactus': {
+                            const Hj = H * random(0.95, 1.25);
+                            drawcactusPot_RISO(
+                                baseX, baseY, Hj,
+                                L.blue,            // foliage mass
+                                L.yellow,          // dash marks
+                                L.fluorescentpink, // blade accents
+                                L.fluorescentpink  // pot
+                            );
+                            estCanopyW = Hj * random(0.7, 1.0);
+                            break;
+                        }
+
+                        case 'dash': {
+                            const Hd = H * random(1.5, 2.0);
+                            // inside, the trunk is Yellow; leaves are Blue/Pink
+                            drawDashTopiary_RISO(baseX, baseY, Hd, L.yellow, [L.blue, L.fluorescentpink]);
+                            estCanopyW = Hd * random(0.45, 0.7);
+                            break;
+                        }
+
+                        case 'palm':
+                        default: {
+                            const Hp = H * random(1.8, 2.2);
+                            drawPalmTree_RISO(baseX, baseY, Hp, barkL, leafLs);
+                            estCanopyW = Hp * random(0.8, 1.2);
+                            break;
+                        }
+                    }
+
+                    // specs card: below the gradient box, left-aligned, tilted to match
+                    const specs = specsFor(species, H, estCanopyW);
+                    drawSpecsCardRISO(cx, cy, cellW, cellH, specs, tiltRad);
+                }
+            }
+
+            drawTitleRiso("TREES!");
+            drawRiso();
+        }
+
+        function drawTitleRiso(txt = "TREES!") {
+            const inks = [L.yellow];
+            const topMargin = height * 0.06;
+            const T = width * 0.28;
+            const overlap = -T * 0.12;
+
+            if (baseFont) textFont(baseFont);
+            textSize(T);
+            const letters = txt.split("");
+            const widths = letters.map(ch => textWidth(ch));
+            const total = widths.reduce((a, b) => a + b, 0) + overlap * (letters.length - 1);
+            let x = (width - total) * 0.5;
+            const y = topMargin + T;
+
+            for (let i = 0; i < letters.length; i++) {
+                const ch = letters[i];
+                const w = widths[i];
+                const layer = random(inks);
+                layer.push();
+                layer.noStroke();
+                layer.fill(255);
+                if (baseFont) layer.textFont(baseFont);
+                layer.textSize(T);
+                layer.translate(x + random(-8, 8), y + random(-8, 8) - 100);
+                layer.text(ch, 0, 0);
+                layer.pop();
+                x += w + overlap;
+            }
+        }
+
+        // ---------------------------------------------------------
+        // Per-cell RISO Mist linear gradient (halftoned) with random tilt
+        // ---------------------------------------------------------
+        function addCellMistLinearRISO(x, y, w, h) {
+            // knobs
+            const DOT_SIZE = 3;
+            const CONTRAST = 130;
+            const ANGLES = [30, 45, 60, 75];
+            const ORIENT = 'vertical';
+            const FROM = 255 * random(0.75, 0.95);
+            const TO = 255 * random(0.05, 0.35);
+
+            // paint a grayscale gradient
+            const g = createGraphics(int(w), int(h));
+            g.pixelDensity(1);
+            g.noStroke();
+            if (ORIENT === 'vertical') {
+                for (let i = 0; i < h; i++) {
+                    const t = i / max(1, h - 1);
+                    g.fill(lerp(FROM, TO, t));
+                    g.rect(0, i, w, 1);
+                }
+            } else {
+                for (let i = 0; i < w; i++) {
+                    const t = i / max(1, w - 1);
+                    g.fill(lerp(FROM, TO, t));
+                    g.rect(i, 0, 1, h);
+                }
+            }
+
+            // halftone + stamp with a rotation
+            const mistImg = halftoneImage(g, 'circle', DOT_SIZE, random(ANGLES), CONTRAST);
+            const theta = radians(random(-5, 5));    // ← this is the box tilt
+
+            L.mist.push();
+            L.mist.translate(x + w * 0.5, y + h * 0.5);
+            L.mist.rotate(theta);
+            L.mist.image(mistImg, -w * 0.5, -h * 0.5);
+            L.mist.pop();
+
+            g.remove();
+            return theta; // ← hand the tilt back so the label can match it
+        }
+
+        function deciduousLeafScaleFromRows(rows = GRID_ROWS) {
+            const r = constrain(int(rows || 4), 1, 9);
+            // 1 row = largest leaves, 9 rows = smallest
+            return map(r, 1, 9, 1, 0.65);
+        }
+
+
+        // =========================================================
+        // deciduous TREE — variety + per-tree leaf shape
+        // =========================================================
+        function drawdeciduousTree_RISO(baseX, baseY, totalHeight, trunkThick, angleDeg, barkL, leafLs, cfg, leafShape) {
+            const rootLen = totalHeight * random(0.78, 0.92);
+            const startThick = trunkThick * random(0.9, 1.2);
+            const leafScale = deciduousLeafScaleFromRows(); // << add
+            drawTreeToBarkAndLeaves(baseX, baseY, rootLen, startThick, angleDeg, 0, rootLen,
+                barkL, leafLs, cfg, leafShape, leafScale); // << pass
+        }
+
+        function drawTreeToBarkAndLeaves(x, y, len, thick, angleDeg, depth, rootLen, barkL, leafLs, cfg, leafShape, leafScale = 1) {
+            if (len < MIN_LEN) { leafClusterRiso(x, y, len, leafLs, leafShape, leafScale); return; }
+
+            const WIND = cfg.WIND;
+            const ang = radians(angleDeg + sin(noise(x * 0.002, y * 0.002, depth * 0.1) * TAU) * degrees(WIND * 6));
+            const sway = map(noise(x * 0.003, y * 0.003), 0, 1, -PI / 8, PI / 8);
+
+            const k = constrain(len * 0.35, 12, 64);
+            const x1 = x, y1 = y;
+            const x2 = x + cos(ang + sway * 0.45) * k;
+            const y2 = y + sin(ang + sway * 0.45) * k;
+            const x3 = x + cos(ang - sway * 0.35) * k * 1.4;
+            const y3 = y + sin(ang - sway * 0.35) * k * 1.4;
+            const x4 = x + cos(ang) * len;
+            const y4 = y + sin(ang) * len;
+
+            const isTiny = len < (rootLen * 0.22);
+            if (!isTiny) {
+                barkL.push();
+                barkL.noFill();
+                barkL.stroke(255);
+                barkL.strokeWeight(thick);
+                barkTextureAlongBezierRaster(barkL, x1, y1, x2, y2, x3, y3, x4, y4, thick);
+                barkL.pop();
+            }
+
+            const kids = childrenCountVar(depth, cfg.BRANCHES);
+            for (let i = 0; i < kids; i++) {
+                const childLen = len * cfg.LEN_DECAY * random(0.90, 1.10);
+                const childThick = max(1, thick * cfg.THICK_DECAY * random(0.90, 1.08));
+                const aSpread = random(cfg.ANGLE_MIN, cfg.ANGLE_MAX) * (i % 2 === 0 ? 1 : -1) * random(0.8, 1.25);
+                const aBiasUp = map(depth, 0, 10, 0, random(6, 16));
+                const childAng = angleDeg + aSpread + random(-10, 10) - aBiasUp;
+                const t = random(0.35, 0.88);
+                const p = bezierPoint2D(x1, y1, x2, y2, x3, y3, x4, y4, t);
+                drawTreeToBarkAndLeaves(p.x, p.y, childLen, childThick, childAng, depth + 1, rootLen, barkL, leafLs, cfg, leafShape, leafScale);
+            }
+
+            if (len < MIN_LEN * 2) leafClusterRiso(x4, y4, len, leafLs, leafShape, leafScale);
+        }
+
+        function childrenCountVar(depth, BRANCHES) {
+            let base = BRANCHES + (depth < 2 ? 0.6 : 0) - (depth > 6 ? 0.6 : 0);
+            base = constrain(base, 1.2, 2.6);
+            return (random() < base - 1) ? 2 : 1;
+        }
+
+        function leafClusterRiso(x, y, scaleLen, leafLs, leafShape, sizeMul = 1) {
+            if (random() < 0.55) return;
+            const n = int(random(2, 5));
+            for (let i = 0; i < n; i++) {
+                const a = random(TAU);
+                const r = sqrt(random()) * map(scaleLen, 8, 60, 6, 18);
+                const px = x + cos(a) * r * random(0.6, 1.2);
+                const py = y + sin(a) * r * random(0.6, 1.2);
+                const layer = random(leafLs);
+                layer.push();
+                layer.translate(px, py);
+                layer.rotate(random(TAU));
+                layer.noStroke();
+                layer.fill(255);
+                const s = random(12, 28) * sizeMul;     // << tie to rows
+                drawLeafShape(layer, leafShape, s);
+                layer.pop();
+                stat('leaves', 1);
+            }
+        }
+
+
+        function drawLeafShape(g, shape, s) {
+            switch (shape) {
+                case 'circle': g.ellipse(0, 0, s, s); break;
+                case 'ellipse': g.ellipse(0, 0, s * 1.4, s * 0.8); break;
+                case 'triangle': g.triangle(-s * 0.6, s * 0.6, s * 0.6, s * 0.6, 0, -s * 0.7); break;
+                case 'square':
+                default: g.rectMode(CENTER); g.rect(0, 0, s, s);
+            }
+        }
+
+        // bark hatch
+        function barkTextureAlongBezierRaster(g, x1, y1, x2, y2, x3, y3, x4, y4, thick) {
+            const steps = int(map(thick, 1, 40, 18, 52));
+            g.stroke(255);
+            for (let i = 0; i <= steps; i += 2) {
+                const t = i / steps;
+                const p = bezierPoint2D(x1, y1, x2, y2, x3, y3, x4, y4, t);
+                const Lh = map(thick, 1, 40, 4, 26) * random(0.6, 1.1);
+                g.strokeWeight(3);
+                g.line(p.x - Lh, p.y + 0.5, p.x + Lh, p.y + 0.5);
+            }
+        }
+
+        // =========================================================
+        // PINES — canopy silhouette modes (cone | long-rect | long-oval)
+        // =========================================================
+        function drawPineTree_RISO(baseX, baseY, totalHeight, barkL, leafLs, canopy = 'cone') {
+            const TRUNK_RATIO = random(0.10, 0.40);
+            const trunkH = totalHeight * TRUNK_RATIO;
+            const trunkW = max(6, totalHeight * random(0.035, 0.055));
+
+            // trunk hatch
+            barkL.push();
+            barkL.stroke(255); barkL.noFill();
+            const yTrunkTop = baseY - trunkH;
+            for (let y = yTrunkTop; y < baseY; y += 6) {
+                const halfW = trunkW * 0.5 * random(0.9, 1.1);
+                const x1 = baseX - halfW, x2 = baseX + halfW;
+                const jitterY = y + random(-1, 1);
+                barkL.strokeWeight(3);
+                barkL.line(x1 + random(2), jitterY, x2 - random(2), jitterY);
+            }
+            barkL.pop();
+
+            const apexY = baseY - totalHeight;
+
+            function canopyProfile(t) {
+                const H = totalHeight;
+                switch (canopy) {
+                    case 'long-rect': {
+                        const f = t;
+                        const width = H * random(0.30, 0.38);
+                        return { f, width };
+                    }
+                    case 'long-oval': {
+                        const f = t;
+                        const u = 2 * t - 1;
+                        const ovalMax = H * random(0.44, 0.56);
+                        const width = max(6, ovalMax * sqrt(max(0, 1 - u * u)));
+                        return { f, width };
+                    }
+                    case 'cone':
+                    default: {
+                        const f = t;
+                        const baseW = H * (0.18 + 0.30 * t);
+                        const wobble = sin(t * TAU * random(0.6, 1.1)) * H * 0.03;
+                        const width = max(6, baseW + wobble);
+                        return { f, width };
+                    }
+                }
+            }
+
+            const layers = int(random(11, 17));
+            for (let i = 0; i < layers; i++) {
+                const t = i / (layers - 1 + 1e-9);
+                const prof = canopyProfile(t);
+                const layerY = lerp(apexY, yTrunkTop, prof.f);
+                const layerW = prof.width;
+                recordCanopyW(layerW);
+
+                const tierGap = random(-totalHeight * 0.01, totalHeight * 0.01);
+                const baseCount = int(lerp(26, 16, prof.f));
+                const nBlobs = max(8, int(baseCount * random(2.5, 4.0)));
+
+                for (let n = 0; n < nBlobs; n++) {
+                    const px = random(baseX - layerW / 2, baseX + layerW / 2);
+                    const py = layerY + tierGap + random(-totalHeight * 0.015, totalHeight * 0.015);
+
+                    const depthBias = 0.8 + 0.5 * (1 - prof.f);
+                    const size = totalHeight * random(0.010, 0.020) * depthBias;
+
+                    const layer = random(leafLs);
+                    layer.push();
+                    layer.noStroke();
+                    layer.fill(255);
+                    layer.translate(px, py);
+                    layer.rotate(random(-0.4, 0.4));
+                    layer.ellipse(random(-10, 10), random(-10, 10), size * random(1.6, 2.6), size * random(1.6, 2.6));
+                    layer.pop();
+                    stat('leaves', 1);
+                }
+            }
+        }
+
+        // =========================================================
+        // DISC TREE
+        // =========================================================
+        function drawDiscTree_RISO(baseX, baseY, H, barkL, discLayer) {
+            let thick = H * random(0.065, 0.095);
+            let x = baseX, y = baseY;
+            let angleDeg = -90 + random(-6, 8);
+            const segCount = int(random(8, 12));
+            const spine = [{ x, y }];
+
+            for (let s = 0; s < segCount; s++) {
+                const segLen = H * random(0.06, 0.11);
+                const angRad = radians(angleDeg);
+                const k = max(12, segLen * 0.55);
+                const nx = -sin(angRad), ny = cos(angRad);
+                const bend = random(0.8, 1.2);
+                const side = random() < 0.5 ? -1 : 1;
+
+                const x1 = x, y1 = y;
+                const x2 = x + cos(angRad) * k * 0.6 + nx * bend * k * 0.35 * side;
+                const y2 = y + sin(angRad) * k * 0.6 + ny * bend * k * 0.35 * side;
+                const x3 = x + cos(angRad) * k * 1.2 + nx * bend * k * 0.65 * side;
+                const y3 = y + sin(angRad) * k * 1.2 + ny * bend * k * 0.65 * side;
+                const x4 = x + cos(angRad) * segLen;
+                const y4 = y + sin(angRad) * segLen;
+
+                barkL.push(); barkL.noFill(); barkL.stroke(255); barkL.strokeWeight(thick);
+                barkTextureAlongBezierRaster(barkL, x1, y1, x2, y2, x3, y3, x4, y4, thick);
+                barkL.pop();
+
+                x = x4; y = y4;
+                thick = max(1, thick * 0.86);
+                angleDeg += random(-4, 6);
+                angleDeg = constrain(angleDeg, -120, -60);
+                spine.push({ x, y });
+            }
+            function spineXAtY(targetY) {
+                for (let i = 1; i < spine.length; i++) {
+                    const a = spine[i - 1], b = spine[i];
+                    if ((a.y >= targetY && b.y <= targetY) || (a.y <= targetY && b.y >= targetY)) {
+                        const t = constrain((targetY - a.y) / (b.y - a.y + 1e-9), 0, 1);
+                        return lerp(a.x, b.x, t);
+                    }
+                }
+                return spine[spine.length - 1].x;
+            }
+            const nDiscs = int(random(6, 9));
+            let side = random() < 0.5 ? -1 : 1;
+            for (let i = 0; i < nDiscs; i++) {
+                const f = constrain(map(i, 0, nDiscs - 1, 0.08, 0.96) + random(-0.03, 0.03), 0.06, 0.97);
+                const yDisc = baseY - H * f;
+                const cx = spineXAtY(yDisc);
+                const sizeF = lerp(0.55, 0.22, f) * random(0.9, 1.15);
+                const w = H * sizeF;
+                const h = w * random(0.42, 0.62);
+                const offset = side * (w * random(0.15, 0.35));
+                discLayer.push(); discLayer.noStroke(); discLayer.fill(255);
+                discLayer.translate(cx + offset + random(-3, 3), yDisc + random(-50, -40));
+                discLayer.rotate(random(-0.30, 0.30)); discLayer.ellipse(0, 0, w, h); discLayer.pop();
+                recordCanopyW(w);
+                stat('discs', 1);
+
+                if (random() < 0.25) {
+                    const w2 = w * random(0.28, 0.45);
+                    const h2 = w2 * random(0.45, 0.65);
+                    const offset2 = -side * (w2 * random(0.7, 1.1));
+                    discLayer.push(); discLayer.noStroke(); discLayer.fill(255);
+                    discLayer.translate(cx + offset2 + random(-2, 2), yDisc + random(-2, 2));
+                    discLayer.rotate(random(-0.12, 0.12)); discLayer.ellipse(0, 0, w2, h2); discLayer.pop();
+                    recordCanopyW(w2);
+                    stat('discs', 1);
+                }
+                side *= -1;
+            }
+        }
+
+        // =========================================================
+        // CLOUD BONSAI
+        // =========================================================
+        function drawCloudBonsai_RISO(baseX, baseY, H, trunkLayer, cloudLayer) {
+            // trunk (curvy)
+            let thick = H * random(0.09, 0.13);
+            let x = baseX + random(-H * 0.05, H * 0.05), y = baseY;
+            let angleDeg = -90 + random(-10, 8);
+            const segCount = int(random(7, 11));
+            const spine = [{ x, y }];
+
+            for (let s = 0; s < segCount; s++) {
+                const segLen = H * random(0.07, 0.12);
+                const angRad = radians(angleDeg);
+                const k = max(12, segLen * 0.55);
+                const nx = -sin(angRad), ny = cos(angRad);
+                const bend = random(0.5, 1.0);
+                const side = random() < 0.5 ? -1 : 1;
+
+                const x1 = x, y1 = y;
+                const x2 = x + cos(angRad) * k * 0.6 + nx * bend * k * 0.35 * side;
+                const y2 = y + sin(angRad) * k * 0.6 + ny * bend * k * 0.35 * side;
+                const x3 = x + cos(angRad) * k * 1.2 + nx * bend * k * 0.65 * side;
+                const y3 = y + sin(angRad) * k * 1.2 + ny * bend * k * 0.65 * side;
+                const x4 = x + cos(angRad) * segLen;
+                const y4 = y + sin(angRad) * segLen;
+
+                trunkLayer.push(); trunkLayer.noFill(); trunkLayer.stroke(255); trunkLayer.strokeWeight(thick);
+                barkTextureAlongBezierRaster(trunkLayer, x1, y1, x2, y2, x3, y3, x4, y4, thick);
+                trunkLayer.pop();
+
+                x = x4; y = y4;
+                spine.push({ x, y });
+                thick = max(1, thick * random(0.82, 0.90));
+                angleDeg += random(-6, 8);
+                angleDeg = constrain(angleDeg, -125, -55);
+            }
+
+            // canopy anchor near top
+            const top = spine[spine.length - 1];
+            const crownCX = top.x + random(-H * 0.06, H * 0.14);
+            const crownCY = top.y - H * random(0.02, 0.06);
+
+            drawCloudBlob(cloudLayer, crownCX, crownCY, H * 0.9, H * 0.5, int(random(3, 5)));
+
+            // optional lobe
+            if (random() < 0.9) {
+                const k = int(random(spine.length * 0.35, spine.length * 0.6));
+                const anchor = spine[k];
+                const sign = random() < 0.5 ? -1 : 1;
+                const lx = anchor.x + sign * H * random(0.18, 0.34);
+                const ly = anchor.y - H * random(0.02, 0.06);
+                drawCloudBlob(cloudLayer, lx, ly, H * random(0.34, 0.48), H * random(0.22, 0.30), int(random(2, 3)));
+                // small branch toward lobe
+                trunkLayer.push(); trunkLayer.noFill(); trunkLayer.stroke(255); trunkLayer.strokeWeight(H * 0.035);
+                const bx1 = anchor.x, by1 = anchor.y;
+                const bx2 = lerp(anchor.x, lx, 0.5) + random(-H * 0.05, H * 0.05);
+                const by2 = lerp(anchor.y, ly, 0.3) + random(-H * 0.06, H * 0.02);
+                trunkLayer.bezier(bx1, by1, bx2, by2, bx2, by2, lx, ly);
+                trunkLayer.pop();
+            }
+        }
+
+        function drawCapShape(g, cx, cy, W, H) {
+            g.beginShape();
+            const leftX = cx - W * 0.5, rightX = cx + W * 0.5;
+            const samples = 28;
+            for (let i = 0; i <= samples; i++) {
+                const a = PI - (i / samples) * PI;      // PI .. 0
+                const x = cx + cos(a) * (W * 0.52);
+                const y = cy - sin(a) * (H * 0.65);     // upright
+                g.vertex(x, y);
+            }
+            g.vertex(rightX, cy + H * 0.20);
+            g.vertex(leftX, cy + H * 0.20);
+            g.endShape(CLOSE);
+            recordCanopyW(W * 1.04);
+            stat('blobs', 1);
+        }
+
+        function drawCloudBlob(layer, cx, cy, W, H, lumps = 3) {
+            layer.push(); layer.noStroke(); layer.fill(255);
+            // flat-ish underside
+            const baseH = H * 0.45;
+            layer.rectMode(CENTER);
+            layer.rect(cx, cy + H * 0.16, W * 1.6, baseH, H * 0.28);
+            recordCanopyW(W * 1.6);
+            // top lumps
+            for (let i = 0; i < lumps; i++) {
+                const off = map(i, 0, lumps - 1, -0.38, 0.38) * W * random(0.9, 1.1);
+                const w = W * random(0.42, 0.58);
+                const h = H * random(0.75, 1.15);
+                drawCapShape(layer, cx + off, cy, w, h);
+            }
+            layer.pop();
+        }
+
+        // =========================================================
+        // CAP TREE
+        // =========================================================
+        function drawBellCap(g, cx, cy, W, H) {
+            g.beginShape();
+            const leftX = cx - W * 0.5, rightX = cx + W * 0.5;
+            const samples = 5;
+            for (let i = 0; i <= samples; i++) {
+                const a = PI - (i / samples) * PI; // PI..0
+                const x = cx + cos(a) * (W * 0.5);
+                const y = cy - sin(a) * (H * 0.60); // upright
+                g.vertex(x, y);
+            }
+            const bSamples = 12;
+            for (let j = 0; j <= bSamples; j++) {
+                const t = j / bSamples;
+                const x = lerp(rightX, leftX, t);
+                const y = cy + H * 0.18 - cos(t * PI) * H * 0.02;
+                g.vertex(x, y);
+            }
+            g.endShape(CLOSE);
+            recordCanopyW(W);
+            stat('blobs', 1);
+        }
+
+        function drawCapTree_RISO(baseX, baseY, H, trunkLayer, capLayer) {
+            // trunk
+            const trunkH = H * random(0.76, 0.9);
+            const trunkW = H * random(0.10, 0.14);
+            const yTop = baseY - trunkH;
+            const nNubs = int(random(60, 120));
+
+            trunkLayer.push(); trunkLayer.fill(255); trunkLayer.noStroke();
+            trunkLayer.rectMode(CENTER);
+            trunkLayer.rect(baseX, baseY - trunkH / 2, trunkW / 2, trunkH, trunkW * 0.18);
+            trunkLayer.pop();
+
+            for (let i = 0; i < nNubs; i++) {
+                const ny = baseY - random(trunkH * 0, trunkH * 1);
+                const nx = baseX + (random() < 0.5 ? -1 : 1) * random(trunkW * 0.15, trunkW * 0.55);
+                trunkLayer.push(); trunkLayer.stroke(255); trunkLayer.strokeWeight(trunkW * 0.25); trunkLayer.noFill();
+                trunkLayer.line(baseX, ny, nx, ny);
+                trunkLayer.pop();
+            }
+
+            // cap
+            const capW = H * random(0.70, 0.95);
+            const capH = H * random(0.40, 0.55);
+            const capCX = baseX;
+            const capCY = yTop + capH * 0.25;
+            capLayer.push(); capLayer.noStroke(); capLayer.fill(255);
+            drawBellCap(capLayer, capCX, capCY, capW, capH);
+            capLayer.pop();
+        }
+
+        // =========================================================
+        // WILLOW
+        // =========================================================
+        function drawWillowTree_RISO(baseX, baseY, H, _thickUnused, _angleUnused, barkL, leafLs, V) {
+            const trunkH = H * V.TRUNK_RATIO;
+            const trunkW = H * V.TRUNK_W;
+            const trunkTop = w4_drawCurvedTrunk(baseX, baseY, trunkH, trunkW, H, barkL, V.TRUNK_CURVE);
+
+            const cx = trunkTop.x;
+            const cy = trunkTop.y - H * (V.LIFT || 0);
+            const RX = H * V.RX;
+            const RY = H * V.RY;
+
+            function ellipseRow(thetaA, thetaB, n, liftF = 0, lenScale = 1) {
+                for (let i = 0; i < n; i++) {
+                    const t = (i + 0.5) / n;
+                    const th = lerp(thetaA, thetaB, t);
+                    const ax = cx + cos(th) * RX + random(-H * V.SIDE_JIT, H * V.SIDE_JIT);
+                    const ay = (cy - H * (liftF || 0)) + sin(th) * RY + random(-H * V.SIDE_JIT * 0.6, H * V.SIDE_JIT * 0.6);
+
+                    const len = H * random(V.T_LEN[0], V.T_LEN[1]) * lenScale;
+                    const wob = H * random(V.T_WOB[0], V.T_WOB[1]);
+                    const skew = random(V.T_SKEW[0], V.T_SKEW[1]);
+
+                    w4_tendril(ax, ay, len, wob, skew, H, trunkTop.x, baseY, leafLs, V);
+                }
+            }
+
+            ellipseRow(-0.15 * PI, -0.85 * PI, V.RING_TOP, 0.06, 1.00);
+            ellipseRow(-0.10 * PI, -0.90 * PI, V.RING_MID, 0.04, 1.00);
+            ellipseRow(-0.05 * PI, -0.95 * PI, V.RING_LOW, 0.02, V.LEN_SCALE_LOW || 1);
+
+            for (let k = 0; k < 12; k++) {
+                const th = random(-PI, 0), r = random(0.25, 0.85);
+                const ax = cx + cos(th) * RX * r;
+                const ay = cy + sin(th) * RY * r;
+                const len = H * random(V.T_LEN[0] * 0.8, V.T_LEN[1] * 0.9);
+                const wob = H * random(V.T_WOB[0], V.T_WOB[1]);
+                const skew = random(V.T_SKEW[0], V.T_SKEW[1]);
+                w4_tendril(ax, ay, len, wob, skew, H, trunkTop.x, baseY, leafLs, V);
+            }
+        }
+
+        function w4_drawCurvedTrunk(baseX, baseY, trunkH, trunkW, H, barkL, C) {
+            const segMin = H * C.SEG_LEN_F[0], segMax = H * C.SEG_LEN_F[1];
+            const leanSign = random() < 0.5 ? -1 : 1;
+            let angleDeg = -90 + leanSign * random(6, 16);
+            let x = baseX, y = baseY;
+            let remaining = trunkH;
+            let thick = trunkW;
+
+            while (remaining > 1) {
+                const segLen = min(remaining, random(segMin, segMax));
+                const angRad = radians(angleDeg);
+                const k = max(12, segLen * (C.CTRL_SCALE || 0.55));
+                const nx = -sin(angRad), ny = cos(angRad);
+                const bend = (C.CURVE || 0.5) * random(0.7, 1.4);
+                const side = (random() < 0.5 ? -1 : 1);
+
+                const x1 = x, y1 = y;
+                const x2 = x + cos(angRad) * k * 0.6 + nx * bend * k * 0.35 * side;
+                const y2 = y + sin(angRad) * k * 0.6 + ny * bend * k * 0.35 * side;
+                const x3 = x + cos(angRad) * k * 1.2 + nx * bend * k * 0.65 * side;
+                const y3 = y + sin(angRad) * k * 1.2 + ny * bend * k * 0.65 * side;
+                const x4 = x + cos(angRad) * segLen;
+                const y4 = y + sin(angRad) * segLen;
+
+                barkL.push(); barkL.noFill(); barkL.stroke(255); barkL.strokeWeight(thick);
+                barkTextureAlongBezierRaster(barkL, x1, y1, x2, y2, x3, y3, x4, y4, thick);
+                barkL.pop();
+
+                x = x4; y = y4;
+                remaining -= segLen / 2;
+                thick = max(1, thick * (C.WIDTH_DECAY || 0.86));
+
+                const leanJitter = leanSign * (C.LEAN || 0.2) * random(2, 4);
+                const noiseJit = (C.NOISE || 0.3) * map(noise(x * 0.002, y * 0.002), 0, 1, -3, 3);
+                const bendJit = (C.CURVE || 0.5) * random(-4, 4);
+                angleDeg += leanJitter + noiseJit + bendJit;
+                angleDeg = constrain(angleDeg, -120, -60);
+            }
+            return { x, y };
+        }
+
+        function w4_tendril(ax, ay, len, wob, skew, H, trunkX, baseY, leafLs, V) {
+            const steps = int(random(V.STEP[0], V.STEP[1] + 1));
+            let px = ax, py = ay;
+            const phase1 = random(TAU);
+            const phase2 = random(TAU);
+            const floorY = baseY - H * (V.TIP_FLOOR || 0.03);
+
+            for (let i = 1; i <= steps; i++) {
+                const t = i / steps;
+                let y = ay + len * (t * 0.4 + t * t * 0.6);
+                if (y > floorY) y = floorY;
+
+                const inward = (trunkX - ax) * 0.12 * (1 - t);
+                const damp = 1 - t * 0.8;
+                const x =
+                    ax
+                    + sin(t * PI + phase1) * wob * damp
+                    + sin(t * TAU * 0.7 + phase2) * wob * 0.35 * damp
+                    + (noise(ax * 0.004 + t * 1.7, ay * 0.004) - 0.5) * wob * 0.35 * damp
+                    + inward * (0.6 + 0.4 * noise(ax * 0.004 + t, ay * 0.004))
+                    + skew * len * 0.15 * (1 - t);
+
+                const segLen = Math.hypot(x - px, y - py);
+                const pieces = max(1, int(segLen / (H * 0.02)));
+                for (let j = 0; j < pieces; j++) {
+                    if (random() < 0.12) continue;
+                    const u = (j + random()) / pieces;
+                    const lx = lerp(px, x, u);
+                    const ly = lerp(py, y, u);
+
+                    const ang = atan2(y - py, x - px) + random(-0.25, 0.25);
+                    const w = H * random(V.LEAF_W[0], V.LEAF_W[1]);
+                    const l = H * random(V.LEAF_L[0], V.LEAF_L[1]);
+
+                    const layerPush = random(leafLs);
+                    layerPush.push();
+                    layerPush.translate(lx, ly);
+                    layerPush.rotate(ang);
+                    layerPush.noStroke();
+                    layerPush.fill(255);
+                    layerPush.ellipse(0, 0, l * 1.9, w * 1.9);
+                    layerPush.pop();
+                    stat('leaves', 1);
+                }
+                px = x; py = y;
+            }
+        }
+
+        // ===== PALM =====
+        const PALM = {
+            TRUNK_W: 0.055, SEGMENTS: [12, 18], SEG_LEN_F: [0.035, 0.055],
+            TAPER: 0.60, LEAN: 0.22, CURVE: 0.55, NOISE: 0.35, CTRL: 0.55,
+            FRONDS: [7, 11], FROND_LEN: [0.40, 0.62], FROND_DROOP: [0.35, 0.6],
+            LEAFLETS: [18, 28], LEAF_W: [0.006, 0.012], LEAF_L: [0.018, 0.036],
+        };
+
+        function drawPalmTree_RISO(baseX, baseY, H, barkL, leafLs) {
+            let thick = H * PALM.TRUNK_W;
+            let x = baseX, y = baseY;
+            let angleDeg = -90 + (random() < 0.5 ? -1 : 1) * random(6, 14);
+            const segCount = int(random(PALM.SEGMENTS[0], PALM.SEGMENTS[1] + 1));
+
+            for (let s = 0; s < segCount; s++) {
+                const segLen = H * random(PALM.SEG_LEN_F[0], PALM.SEG_LEN_F[1]);
+                const angRad = radians(angleDeg);
+                const k = max(12, segLen * PALM.CTRL);
+                const nx = -sin(angRad), ny = cos(angRad);
+                const bend = PALM.CURVE * random(0.7, 1.3);
+                const side = random() < 0.5 ? -1 : 1;
+
+                const x1 = x, y1 = y;
+                const x2 = x + cos(angRad) * k * 0.6 + nx * bend * k * 0.35 * side;
+                const y2 = y + sin(angRad) * k * 0.6 + ny * bend * k * 0.35 * side;
+                const x3 = x + cos(angRad) * k * 1.2 + nx * bend * k * 0.65 * side;
+                const y3 = y + sin(angRad) * k * 1.2 + ny * bend * k * 0.65 * side;
+                const x4 = x + cos(angRad) * segLen;
+                const y4 = y + sin(angRad) * segLen;
+
+                barkL.push(); barkL.noFill(); barkL.stroke(255); barkL.strokeWeight(thick);
+                barkTextureAlongBezierRaster(barkL, x1, y1, x2, y2, x3, y3, x4, y4, thick);
+                barkL.pop();
+
+                x = x4; y = y4;
+                thick = max(1, thick * PALM.TAPER);
+                angleDeg += PALM.LEAN * random(6, 10)
+                    + PALM.NOISE * map(noise(x * 0.002, y * 0.002), 0, 1, -3, 3)
+                    + PALM.CURVE * random(-3, 3);
+                angleDeg = constrain(angleDeg, -270, -0);
+            }
+            const crown = { x, y };
+
+            const nFronds = int(random(PALM.FRONDS[0], PALM.FRONDS[1] + 1));
+            for (let i = 0; i < nFronds; i++) {
+                const theta = random(-PI, 0);
+                const len = H * random(PALM.FROND_LEN[0], PALM.FROND_LEN[1]);
+                const droop = random(PALM.FROND_DROOP[0], PALM.FROND_DROOP[1]);
+                palmFrond(crown.x, crown.y, theta, len, droop, H, leafLs);
+            }
+        }
+
+        function palmFrond(cx, cy, theta, len, droop, H, leafLs) {
+            const leafN = int(random(PALM.LEAFLETS[0], PALM.LEAFLETS[1] + 1));
+            const layer = random(leafLs);
+            let px = cx, py = cy;
+            const steps = leafN; const jitter = len * 0.06;
+
+            for (let i = 1; i <= steps; i++) {
+                const t = i / steps;
+                const r = len * t;
+                const baseX = cx + cos(theta) * r;
+                const baseY = cy + sin(theta) * r + droop * r * t;
+                const nx = baseX + (noise(baseX * 0.01, baseY * 0.01) - 0.5) * jitter * (1 - t);
+                const ny = baseY + (noise(baseY * 0.011, baseX * 0.011) - 0.5) * jitter * (1 - t * 0.6);
+
+                const tx = nx - px, ty = ny - py;
+                const ang = atan2(ty, tx);
+                const l = H * random(PALM.LEAF_L[0], PALM.LEAF_L[1]) * (0.9 + 0.6 * (1 - t));
+                const w = H * random(PALM.LEAF_W[0], PALM.LEAF_W[1]);
+
+                layer.push();
+                layer.translate(nx, ny);
+                layer.rotate(ang + (random() < 0.5 ? -1 : 1) * 0.9);
+                layer.noStroke();
+                layer.fill(255);
+                layer.ellipse(0, 0, l * 3, w * 3);
+                layer.pop();
+                stat('leaves', 1); stat('leaflets', 1);
+
+                if (random() < 0.4) {
+                    layer.push();
+                    layer.translate(nx, ny);
+                    layer.rotate(ang + PI);
+                    layer.noStroke(); layer.fill(255);
+                    layer.ellipse(0, 0, l * 0.9, w * 0.9);
+                    layer.pop();
+                    stat('leaves', 1);
+                }
+
+                px = nx; py = ny;
+            }
+        }
+
+        // ===== STARBURST SHRUB =====
+        function drawStarburstShrub_RISO(baseX, baseY, H, barkL, leafLs, potLayer = L.fluorescentpink) {
+            // pot
+            const potW = H * random(0.18, 0.26);
+            const potH = H * random(0.10, 0.30);
+            const potTopY = baseY - potH;
+            const potLip = max(2, H * 0.02);
+
+            potLayer.push(); potLayer.noStroke(); potLayer.fill(255);
+            potLayer.rectMode(CENTER);
+            potLayer.rect(baseX, baseY - potH / 2, potW, potH, H * 0.02);
+            potLayer.pop();
+
+            potLayer.push();
+            potLayer.noFill(); potLayer.stroke(255); potLayer.strokeWeight(potLip);
+            potLayer.line(baseX - potW * 0.42, potTopY, baseX + potW * 0.42, potTopY);
+            potLayer.pop();
+
+            // stems
+            const stemN = int(random(3, 5));
+            const stemBaseSpread = potW * 0.42;
+
+            for (let s = 0; s < stemN; s++) {
+                const sx = baseX + random(-stemBaseSpread, stemBaseSpread);
+                const sy = potTopY - random(2, 7);
+
+                let x = sx, y = sy;
+                let thickness = H * random(0.012, 0.020);
+                const segs = int(random(2, 4));
+
+                for (let i = 0; i < segs; i++) {
+                    const segLen = H * random(0.16, 0.24) * (1 - i * 0.12);
+                    const ang = radians(-90 + random(-28, 28) + i * random(-10, 14));
+                    const nx = x + cos(ang) * segLen;
+                    const ny = y + sin(ang) * segLen;
+
+                    barkL.push();
+                    barkL.stroke(255); barkL.noFill(); barkL.strokeWeight(thickness);
+                    barkL.line(x, y, nx, ny);
+                    barkL.pop();
+
+                    if (random() < 0.45 && i > 0) {
+                        const sideAng = ang + radians(random(-60, 60));
+                        const sideLen = segLen * random(0.45, 0.75);
+                        const sx2 = nx + cos(sideAng) * sideLen;
+                        const sy2 = ny + sin(sideAng) * sideLen;
+                        barkL.push(); barkL.stroke(255); barkL.strokeWeight(thickness * 0.8);
+                        barkL.line(nx, ny, sx2, sy2);
+                        barkL.pop();
+                        starburstTuft_RISO(sx2, sy2, H, leafLs);
+                    }
+
+                    x = nx; y = ny;
+                    thickness *= random(0.82, 0.92);
+                }
+                starburstTuft_RISO(x, y, H, leafLs);
+            }
+        }
+
+        function starburstTuft_RISO(cx, cy, H, leafLs) {
+            const rays = int(random(12, 22));
+            const base = H * random(0.08, 0.12);
+            for (let i = 0; i < rays; i++) {
+                const a = random(TAU);
+                const len = base * random(0.55, 1.2);
+                const x2 = cx + cos(a) * len;
+                const y2 = cy + sin(a) * len;
+                const Lyr = random(leafLs);
+                Lyr.push();
+                Lyr.stroke(255);
+                Lyr.strokeWeight(random(2, 3.5));
+                Lyr.line(cx + random(-1, 1), cy + random(-1, 1), x2, y2);
+                Lyr.pop();
+                stat('rays', 1);
+            }
+        }
+
+        // ===== cactus POT =====
+        function drawcactusPot_RISO(baseX, baseY, H,
+            foliageL = L.blue, dashL = L.yellow, accentL = L.fluorescentpink, potL = L.fluorescentpink
+        ) {
+            // pot
+            const potW = H * random(0.42, 0.54);
+            const potH = H * random(0.12, 0.22);
+            const lipH = H * 0.05;
+            const potTopY = baseY - potH;
+
+            potL.push();
+            potL.noStroke(); potL.fill(255);
+            potL.rectMode(CENTER);
+            potL.rect(baseX, baseY - potH / 2, potW, potH, H * 0.02);
+            potL.rect(baseX, potTopY + lipH / 2, potW * 1.06, lipH, H * 0.015);
+            potL.pop();
+
+            // cluster
+            const clusterW = potW * random(0.95, 1.25);
+            recordCanopyW(clusterW);
+            const nCols = int(random(7, 11));
+            const blocks = [];
+
+            for (let i = 0; i < nCols; i++) {
+                const t = i / max(1, nCols - 1);
+                const cx = baseX + lerp(-clusterW / 2, clusterW / 2, t) + random(-H * 0.01, H * 0.01);
+                const w = (clusterW / nCols) * random(0.8, 1.35);
+                const h = H * (random(0.32, 0.92) + (1 - abs(0.5 - t) * 2) * random(0.12, 0.22));
+                const yTop = potTopY - h + random(-4, 6);
+
+                foliageL.push();
+                foliageL.noStroke(); foliageL.fill(255);
+                foliageL.rectMode(CENTER);
+                foliageL.rect(cx, yTop + h / 2, w, h, w * 0.2);
+                if (random() < 0.6) foliageL.ellipse(cx, yTop, w * random(0.9, 1.2), w * random(0.5, 0.8));
+                foliageL.pop();
+
+                blocks.push({ x: cx, y: yTop, w, h });
+            }
+
+            // dashes
+            dashL.push();
+            dashL.stroke(255);
+            for (const b of blocks) {
+                const rows = int(map(b.h, H * 0.25, H * 0.6, 5, 12));
+                for (let r = 0; r < rows; r++) {
+                    const yy = b.y + (b.h * (r + 0.5) / rows) + random(-2, 2);
+                    const dashes = int(random(1, 3));
+                    for (let k = 0; k < dashes; k++) {
+                        const dashW = b.w * random(0.25, 0.55);
+                        const xx = b.x + random(-b.w * 0.35, b.w * 0.35);
+                        dashL.strokeWeight(random(2.2, 3.4));
+                        dashL.line(xx - dashW / 2, yy, xx + dashW / 2, yy);
+                        stat('dashes', 1);
+                    }
+                }
+            }
+            dashL.pop();
+
+            // blades
+            const blades = int(random(4, 7));
+            for (let i = 0; i < blades; i++) {
+                const side = random() < 0.5 ? -1 : 1;
+                const anchorX = baseX + side * clusterW * random(0.35, 0.55);
+                const anchorY = potTopY - H * random(0.02, 0.10);
+                const len = H * random(0.20, 0.34);
+                const ang = radians(random(-22, 22)) + (side < 0 ? -1 : 1) * radians(random(12, 28));
+                const thick = H * random(0.010, 0.016);
+                const layer = random([dashL, accentL]);
+
+                bladeLeaf(layer, anchorX, anchorY, len, ang, thick);
+                if (random() < 0.35) bladeLeaf(layer, anchorX, anchorY, len * random(0.6, 0.85), ang + radians(random(-16, 16)), thick * 0.85);
+            }
+        }
+
+        function bladeLeaf(layer, x, y, len, ang, w) {
+            const nx = x + cos(ang) * len;
+            const ny = y + sin(ang) * len;
+            layer.push();
+            layer.stroke(255);
+            layer.strokeCap(ROUND);
+            layer.strokeWeight(w);
+            layer.line(x, y, nx, ny);
+            layer.pop();
+            stat('blades', 1);
+        }
+
+        // ===== DASH TOPIARY (graded angles; density knob; yellow trunk, blue/pink leaves) =====
+        function drawDashTopiary_RISO(baseX, baseY, H, _barkL, _leafLs) {
+            // ---------- KNOBS ----------
+            const DENSITY = 0.035;               // bigger = more dashes
+            const TOP_TILT_DEG = [-5, 5];        // slight downward at top
+            const BOT_TILT_DEG = [75, 88];       // steeper near bottom
+            const LEN_RANGE = [0.045, 0.075];    // dash length fraction of H
+            // ---------- COLOR ROUTING ----------
+            const trunkL = L.yellow;                       // trunk = Yellow
+            const dashLs = [L.blue, L.fluorescentpink];    // leaves = Blue/Pink
+
+            // trunk
+            const trunkH = H * random(0.40, 0.58);
+            const segs = int(random(3, 5));
+            let x = baseX + random(-H * 0.02, H * 0.02);
+            let y = baseY;
+            let angle = -HALF_PI + radians(random(-10, 10));
+            let thick = H * random(0.038, 0.058);
+
+            for (let i = 0; i < segs; i++) {
+                const len = trunkH / segs * random(0.9, 1.15);
+                const nx = x + cos(angle) * len;
+                const ny = y + sin(angle) * len;
+
+                trunkL.push(); trunkL.stroke(255); trunkL.noFill();
+                trunkL.strokeWeight(thick); trunkL.line(x, y, nx, ny); trunkL.pop();
+
+                if (i >= segs - 2 && random() < 0.5) {
+                    const spurAng = angle - radians(random(-45, 45));
+                    const spurLen = len * random(0.22, 0.40);
+                    trunkL.push(); trunkL.stroke(255); trunkL.strokeWeight(thick * 0.8);
+                    trunkL.line(nx, ny, nx + cos(spurAng) * spurLen, ny + sin(spurAng) * spurLen); trunkL.pop();
+                }
+                x = nx; y = ny; angle += radians(random(-10, 12)); thick *= random(0.88, 0.95);
+            }
+            const crown = { x, y };
+
+            // teardrop silhouette
+            const canopyH = H * random(0.55, 0.75);
+            const apexY = crown.y - canopyH * 0.55;
+            const baseYC = crown.y + canopyH * 0.45;
+            const centerX = crown.x + random(-H * 0.02, H * 0.02);
+            const maxHalfW = H * random(0.22, 0.34);
+            recordCanopyW(maxHalfW * 2);
+            const belly = random(0.45, 0.65);
+
+            function halfWidthAt(t) {
+                let f;
+                if (t <= belly) f = sin((t / belly) * HALF_PI);
+                else f = 1 - ((t - belly) / (1 - belly)) * 0.50;
+                return max(4, maxHalfW * f);
+            }
+
+            const approxArea = canopyH * maxHalfW;
+            const baseCount = int(map(approxArea, H * 0.10, H * 0.30, 44, 96));
+            const N = int(baseCount * DENSITY);
+
+            for (let i = 0; i < N; i++) {
+                const t = pow(random(), 0.8);              // 0=top, 1=bottom
+                const yC = lerp(apexY, baseYC, t);
+                const hw = halfWidthAt(t);
+                const xC = centerX + random(-hw, hw);
+
+                const Llen = H * random(LEN_RANGE[0], LEN_RANGE[1]) * (0.8 + 0.4 * (1 - abs(xC - centerX) / max(1, hw)));
+                const topDeg = random(TOP_TILT_DEG[0], TOP_TILT_DEG[1]);
+                const botDeg = random(BOT_TILT_DEG[0], BOT_TILT_DEG[1]);
+                const mag = radians(lerp(topDeg, botDeg, pow(t, 0.9)));
+                const jitter = radians(random(-2, 2)) * (1 - 0.4 * t);
+                const side = random() < 0.5 ? -1 : 1;
+                const ang = side * (mag + jitter);
+
+                const dx = cos(ang) * Llen * 0.5, dy = sin(ang) * Llen * 0.5;
+
+                const layer = random(dashLs);
+                layer.push();
+                layer.stroke(255);
+                layer.strokeCap(ROUND);
+                layer.strokeWeight(random(2.1, 3.2));
+                layer.line(xC - dx, yC - dy, xC + dx, yC + dy);
+                layer.pop();
+                stat('dashes', 1);
+            }
+
+            // tiny base skirt
+            const skirtW = maxHalfW * random(0.85, 1.05);
+            const skirtN = int(random(3, 6));
+            for (let k = 0; k < skirtN; k++) {
+                const px = baseX + random(-skirtW, skirtW);
+                const py = baseY - H * random(0.01, 0.04);
+                const w = H * random(0.035, 0.06);
+                const h = H * random(0.028, 0.05);
+                const Lyr = random(dashLs);
+                Lyr.push(); Lyr.noStroke(); Lyr.fill(255);
+                Lyr.translate(px, py); Lyr.rotate(random(-0.35, 0.35));
+                Lyr.rectMode(CENTER); Lyr.rect(0, 0, w, h, w * 0.18);
+                Lyr.pop();
+            }
+        }
+
+        // =========================================================
+        // helpers
+        // =========================================================
+        function bezierPoint2D(x1, y1, x2, y2, x3, y3, x4, y4, t) {
+            return createVector(
+                bezierPoint(x1, x2, x3, x4, t),
+                bezierPoint(y1, y2, y3, y4, t)
+            );
+        }
+        function weightedPick(pairs) {
+            const total = pairs.reduce((s, [, w]) => s + w, 0);
+            let r = random(total);
+            for (const [val, w] of pairs) { if ((r -= w) <= 0) return val; }
+            return pairs[pairs.length - 1][0];
+        }
+
+        // reseed
+        function keyPressed() {
+            if (key === ' ') {
+                SEED = Math.floor(Math.random() * 1e9);
+                randomSeed(SEED); noiseSeed(SEED);
+                clear(); clearRiso();
+                if (tempBG) { tempBG.remove(); tempBG = null; }
+                buildScene(); redraw();
+            } else if (key >= '1' && key <= '9') {
+                GRID_ROWS = int(key);
+                // rebuild with the new row count
+                clear(); clearRiso();
+                if (tempBG) { tempBG.remove(); tempBG = null; }
+                buildScene(); redraw();
+            }
+            else if (key === 'b' || key === 'B') {
+                THEME_ALT = !THEME_ALT;
+                // toggle page/body background
+                document.body.style.background = THEME_ALT ? PAGE_BG_ALT : PAGE_BG_DEFAULT;
+
+                // rebuild so spec text swaps layers
+                randomSeed(SEED); noiseSeed(SEED);
+                clear(); clearRiso();
+                if (tempBG) tempBG.remove();
+                buildScene(); redraw();
+            }
+
+        }
+
+
+        function draw() { }
+    </script>
+</body>
+
+</html>
